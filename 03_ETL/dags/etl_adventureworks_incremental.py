@@ -44,10 +44,6 @@ from ExtracaoDados.carregamento.carregar_dim_data import carregar_dim_data
 from ExtracaoDados.carregamento.carregar_fato_vendas import carregar_fato_vendas
 
 
-# =========================================================
-# FUNCOES AUXILIARES PARA O XCOM
-# =========================================================
-
 def df_para_json(df):
     return df.to_json(orient="split", date_format="iso")
 
@@ -68,10 +64,6 @@ def maior_data(df):
     return pd.to_datetime(df["ModifiedDate"]).max().isoformat()
 
 
-# =========================================================
-# DEFINICAO DA DAG
-# =========================================================
-
 @dag(
     dag_id="etl_adventureworks_incremental",
     start_date=datetime(2026, 1, 1),
@@ -81,10 +73,6 @@ def maior_data(df):
     tags=["etl", "adventureworks", "incremental"],
 )
 def etl_adventureworks_incremental():
-
-    # =====================================================
-    # TESTE INDIVIDUAL DE CONEXAO
-    # =====================================================
 
     @task
     def testar_conexoes(nome_processo):
@@ -120,10 +108,6 @@ def etl_adventureworks_incremental():
             if conexao_pg is not None:
                 conexao_pg.close()
 
-    # =====================================================
-    # EXTRAÇÃO
-    # =====================================================
-
     @task
     def extrair_dimensao(tabela):
         controle = buscar_ultima_execucao(tabela)
@@ -157,9 +141,6 @@ def etl_adventureworks_incremental():
             "controle": str(controle) if controle is not None else None,
         }
 
-    # =====================================================
-    # IDENTIFICAÇÃO DE NOVOS E ALTERADOS
-    # =====================================================
 
     @task
     def identificar_dimensao(pacote):
@@ -232,10 +213,6 @@ def etl_adventureworks_incremental():
             "max_data": maior_data(df),
         }
 
-    # =====================================================
-    # TRANSFORMACAO
-    # =====================================================
-
     @task
     def transformar_data(dados):
         df = json_para_df(dados)
@@ -292,17 +269,9 @@ def etl_adventureworks_incremental():
             "max_data": resultado["max_data"],
         }
 
-    # =====================================================
-    # CARGA / INSERCAO E ATUALIZACAO
-    # =====================================================
-
     @task
     def carregar_dimensao(resultado):
-        """Carrega produto, cliente e território no formato ORIGINAL da origem.
 
-        Os carregadores existentes esperam colunas como ProductID,
-        CustomerID e TerritoryID. Portanto, não transformar estes DataFrames.
-        """
         tabela = resultado["tabela"]
         novos = json_para_df(resultado["novos"])
         alterados = json_para_df(resultado["alterados"])
@@ -330,8 +299,6 @@ def etl_adventureworks_incremental():
             f"atualizados={len(alterados)}, total={quantidade}"
         )
 
-        # max_data representa o maior ModifiedDate extraído, não apenas
-        # o maior ModifiedDate dos registros que mudaram.
         return {
             "tabela": tabela,
             "quantidade": quantidade,
@@ -368,10 +335,6 @@ def etl_adventureworks_incremental():
             "max_data": resultado["max_data"],
         }
 
-    # =====================================================
-    # ATUALIZACAO DO WATERMARK
-    # =====================================================
-
     @task
     def atualizar_controle_dimensao(resultado_carga):
         if resultado_carga and resultado_carga.get("max_data"):
@@ -405,52 +368,37 @@ def etl_adventureworks_incremental():
         else:
             print("Watermark da fato_vendas não atualizado: sem registros carregados.")
 
-    # =====================================================
-    # FUNCAO AUXILIAR PARA PROCESSAR CADA DIMENSAO
-    # =====================================================
 
     def processar_dimensao(tabela):
-        # 1. Testar conexões SQL Server e PostgreSQL desta dimensão.
         conexao_ok = testar_conexoes.override(
             task_id=f"testar_conexoes_{tabela}"
         )(tabela)
 
-        # 2. Extrair usando o Watermark da dimensão.
         dados = extrair_dimensao.override(
             task_id=f"extrair_{tabela}"
         )(tabela)
 
-        # 3. Separar registros novos e alterados.
         identificados = identificar_dimensao.override(
             task_id=f"identificar_{tabela}"
         )(dados)
 
-        # 4. Carregar DIRETAMENTE os DataFrames originais.
-        # Não chamar transformar_dim_produto/cliente/territorio.
         carregados = carregar_dimensao.override(
             task_id=f"carregar_{tabela}"
         )(identificados)
 
-        # 5. Atualizar o Watermark somente depois da carga concluir.
         controle = atualizar_controle_dimensao.override(
             task_id=f"atualizar_controle_{tabela}"
         )(carregados)
 
-        # A conexão aprovada é pré-requisito da extração.
         conexao_ok >> dados
 
         return controle
 
-    # =====================================================
-    # ENCADEAMENTO DA DAG
-    # =====================================================
 
-    # 1. PROCESSAR DIMENSÕES
     controle_produto = processar_dimensao("dim_produto")
     controle_cliente = processar_dimensao("dim_cliente")
     controle_territorio = processar_dimensao("dim_territorio")
 
-    # 2. PROCESSAR DIMENSÃO DE DATAS
     conexao_data = testar_conexoes.override(
         task_id="testar_conexoes_dim_data"
     )("dim_data")
@@ -460,11 +408,8 @@ def etl_adventureworks_incremental():
     identificacao_data = identificar_data(transformacao_data)
     carga_data = carregar_data(identificacao_data)
 
-    # A extração de datas aguarda seu próprio teste.
-    # A transformação ocorre antes da identificação, como no simulador.
     conexao_data >> dados_data
 
-    # 3. PROCESSAR FATO DE VENDAS
     conexao_fato = testar_conexoes.override(
         task_id="testar_conexoes_fato_vendas"
     )("fato_vendas")
@@ -475,11 +420,8 @@ def etl_adventureworks_incremental():
     carga_fato = carregar_fato(transformacao_fato_task)
     controle_fato = atualizar_controle_fato(carga_fato)
 
-    # A extração da fato aguarda seu próprio teste de conexão
     conexao_fato >> dados_fato
 
-    # A fato também aguarda a conclusão dos controles das dimensões
-    # e a carga da dimensão de datas.
     [
         controle_produto,
         controle_cliente,
@@ -487,6 +429,4 @@ def etl_adventureworks_incremental():
         carga_data,
     ] >> dados_fato
 
-
-# Registrar a DAG no Airflow
 etl_adventureworks_incremental()

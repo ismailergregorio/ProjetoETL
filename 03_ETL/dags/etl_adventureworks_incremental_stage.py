@@ -44,11 +44,6 @@ from ExtracaoDados.carregamento.carregar_dim_territorio import carregar_dim_terr
 from ExtracaoDados.carregamento.carregar_dim_data import carregar_dim_data
 from ExtracaoDados.carregamento.carregar_fato_vendas import carregar_fato_vendas
 
-
-# =========================================================
-# FUNCOES AUXILIARES PARA O STAGE
-# =========================================================
-
 def gerar_batch_id(entidade, etapa):
     """Gera um identificador exclusivo para cada lote armazenado no Stage."""
     return f"{entidade}_{etapa}_{uuid4().hex}"
@@ -68,10 +63,6 @@ def maior_data(df):
     return pd.to_datetime(df["ModifiedDate"]).max().isoformat()
 
 
-# =========================================================
-# DEFINICAO DA DAG
-# =========================================================
-
 @dag(
     dag_id="etl_adventureworks_incremental_stage",
     start_date=datetime(2026, 1, 1),
@@ -81,10 +72,6 @@ def maior_data(df):
     tags=["etl", "adventureworks", "incremental", "stage"],
 )
 def etl_adventureworks_incremental():
-
-    # =====================================================
-    # TESTE INDIVIDUAL DE CONEXAO
-    # =====================================================
 
     @task
     def testar_conexoes(nome_processo):
@@ -117,10 +104,6 @@ def etl_adventureworks_incremental():
 
             if conexao_pg is not None:
                 conexao_pg.close()
-
-    # =====================================================
-    # EXTRAÇÃO
-    # =====================================================
 
     @task
     def extrair_dimensao(tabela):
@@ -187,10 +170,6 @@ def etl_adventureworks_incremental():
             "controle": str(controle) if controle is not None else None,
             "max_data": maior_data(df),
         }
-
-    # =====================================================
-    # IDENTIFICAÇÃO DE NOVOS E ALTERADOS
-    # =====================================================
 
     @task
     def identificar_dimensao(pacote):
@@ -283,10 +262,6 @@ def etl_adventureworks_incremental():
             "max_data": pacote["max_data"],
         }
 
-    # =====================================================
-    # TRANSFORMACAO
-    # =====================================================
-
     @task
     def transformar_fato(resultado):
         novas = buscar_stage("fato_vendas", resultado["batch_novos"])
@@ -342,9 +317,6 @@ def etl_adventureworks_incremental():
             "max_data": resultado["max_data"],
         }
 
-    # =====================================================
-    # CARGA / INSERCAO E ATUALIZACAO
-    # =====================================================
 
     @task
     def carregar_dimensao(resultado):
@@ -414,10 +386,6 @@ def etl_adventureworks_incremental():
             "max_data": resultado["max_data"],
         }
 
-    # =====================================================
-    # ATUALIZACAO DO WATERMARK
-    # =====================================================
-
     @task
     def atualizar_controle_dimensao(resultado_carga):
         if resultado_carga and resultado_carga.get("max_data"):
@@ -451,10 +419,6 @@ def etl_adventureworks_incremental():
             )
         else:
             print("Watermark da fato_vendas não atualizado: sem registros carregados.")
-
-    # =====================================================
-    # FUNCAO AUXILIAR PARA PROCESSAR CADA DIMENSAO
-    # =====================================================
 
     def processar_dimensao(tabela):
         # 1. Testar conexões SQL Server e PostgreSQL.
@@ -491,16 +455,11 @@ def etl_adventureworks_incremental():
 
         return controle
 
-    # =====================================================
-    # ENCADEAMENTO DA DAG
-    # =====================================================
 
-    # 1. PROCESSAR DIMENSÕES
     controle_produto = processar_dimensao("dim_produto")
     controle_cliente = processar_dimensao("dim_cliente")
     controle_territorio = processar_dimensao("dim_territorio")
 
-    # 2. PROCESSAR DIMENSÃO DE DATAS
     conexao_data = testar_conexoes.override(
         task_id="testar_conexoes_dim_data"
     )("dim_data")
@@ -512,7 +471,6 @@ def etl_adventureworks_incremental():
 
     conexao_data >> dados_data
 
-    # 3. PROCESSAR FATO DE VENDAS
     conexao_fato = testar_conexoes.override(
         task_id="testar_conexoes_fato_vendas"
     )("fato_vendas")
@@ -525,7 +483,6 @@ def etl_adventureworks_incremental():
 
     conexao_fato >> dados_fato
 
-    # A fato aguarda a conclusão das dimensões e da dimensão de datas.
     [
         controle_produto,
         controle_cliente,
@@ -533,6 +490,4 @@ def etl_adventureworks_incremental():
         carga_data,
     ] >> dados_fato
 
-
-# Registrar a DAG no Airflow
 etl_adventureworks_incremental()
