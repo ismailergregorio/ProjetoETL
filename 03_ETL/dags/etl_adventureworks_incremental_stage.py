@@ -421,32 +421,30 @@ def etl_adventureworks_incremental():
             print("Watermark da fato_vendas não atualizado: sem registros carregados.")
 
     def processar_dimensao(tabela):
-        # 1. Testar conexões SQL Server e PostgreSQL.
+        
         conexao_ok = testar_conexoes.override(
             task_id=f"testar_conexoes_{tabela}"
         )(tabela)
 
-        # 2. Extrair os dados e armazená-los no Stage.
+        
         dados = extrair_dimensao.override(
             task_id=f"extrair_{tabela}"
         )(tabela)
 
-        # 3. Conferir se os dados foram gravados corretamente no Stage.
+        
         stage_validado = validar_stage_dimensao.override(
             task_id=f"validar_stage_{tabela}"
         )(dados)
 
-        # 4. Identificar novos e alterados usando os dados do Stage.
+        
         identificados = identificar_dimensao.override(
             task_id=f"identificar_{tabela}"
         )(stage_validado)
 
-        # 5. Carregar os registros no Data Warehouse.
         carregados = carregar_dimensao.override(
             task_id=f"carregar_{tabela}"
         )(identificados)
 
-        # 6. Atualizar o watermark somente depois da carga.
         controle = atualizar_controle_dimensao.override(
             task_id=f"atualizar_controle_{tabela}"
         )(carregados)
